@@ -1,0 +1,34 @@
+plugins {
+    id 'com.android.application' version '9.4.1'
+}
+
+android {
+    namespace 'org.electromux.consumer'
+    compileSdk 37
+    buildToolsVersion '37.0.0'
+    defaultConfig {
+        applicationId providers.gradleProperty('appId').get()
+        minSdk 29
+        ndk { abiFilters "arm64-v8a" }
+        targetSdk 37
+        versionCode providers.gradleProperty('appVersionCode').get().toInteger()
+        versionName providers.gradleProperty('appVersion').get()
+    }
+    androidResources { noCompress += ['pak', 'dat', 'bin'] }
+    packaging { jniLibs { useLegacyPackaging = true; keepDebugSymbols += ['**/libelectromux.so'] } }
+}
+
+dependencies {
+    implementation "io.github.mrsurge:electromux-runtime-arm64:${providers.gradleProperty('electromuxVersion').get()}"
+}
+
+// Keep the app payload consumer-owned. Use a dedicated directory containing app.asar.
+def appAssets = file(providers.gradleProperty('electronAppAssets').get())
+android.sourceSets.main.assets.srcDir(appAssets)
+
+android.buildTypes.release {
+    minifyEnabled true
+    shrinkResources true
+    proguardFiles android.getDefaultProguardFile('proguard-android-optimize.txt')
+}
+android.buildTypes.release.signingConfig = android.signingConfigs.debug
