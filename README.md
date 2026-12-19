@@ -34,3 +34,22 @@ node cli.mjs build ./staged-app ./dist/my-app.apk
 The APK uses the local Android debug key for development. Increase versionCode
 for updates. The shell seeds app.asar on first launch and keeps existing data
 on updates. Use a fresh installation to check changes to the initial payload.
+
+## Test on Android with the dev shell
+
+Build and install the empty debug shell once. Set `ANDROID_SERIAL` to the
+desired device from `adb devices` if multiple devices are connected.
+
+```sh
+node cli.mjs dev-shell ./dist/electromux-dev.apk
+adb install -r ./dist/electromux-dev.apk
+node cli.mjs dev ./staged-app
+```
+
+The dev shell has package ID `org.electromux.devshell`. The deploy command
+packs your staged project, streams it through ADB as the app's UID, checks
+its SHA-256, then replaces the active archive and restarts the Activity.
+The shell has no bundled app or seeding code. Installing a newer runtime
+with the same package ID and debug signer retains the staged archive and
+the app's browser data. Each explicit deploy replaces the active archive.
+The shell opens a blank page before the first deploy.
