@@ -107,7 +107,9 @@ async function main() {
     version,
     electromux: { android: { applicationId: devId, label: 'Electromux Dev Shell' } },
   } : JSON.parse(await readFile(path.join(app, 'package.json'), 'utf8'));
-  const { applicationId, label = manifest.productName ?? manifest.name, versionCode = 1 } =
+  const { applicationId, label = manifest.productName ?? manifest.name, versionCode = 1,
+    sharedUserId, icon, desktopScheme, runtimeHome, r8 = true,
+    compressNativeLibraries = true, archiveOwnership = 'first-install' } =
     manifest.electromux?.android ?? {};
   if (typeof applicationId !== 'string' ||
       !/^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$/.test(applicationId)) {
@@ -119,7 +121,41 @@ async function main() {
   if (typeof label !== 'string' || !label.trim() || !/^[0-9A-Za-z.+-]+$/.test(manifest.version ?? '')) {
     throw new Error('Set an app label and a package.json version');
   }
-  const working = await mkdtemp(path.join(tmpdir(), 'electromux-build-'));
+  if (sharedUserId !== undefined &&
+      (typeof sharedUserId !== 'string' ||
+       !/^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$/.test(sharedUserId))) {
+    throw new Error('Set electromux.android.sharedUserId to a reverse-DNS Android shared UID');
+  }
+  const signingKeys = ['KEYSTORE', 'STORE_PASSWORD', 'KEY_ALIAS', 'KEY_PASSWORD']
+    .map(key => `ELECTROMUX_RELEASE_${key}`);
+  const signing = !devShell && signingKeys.some(key => process.env[key]);
+  if (signing && !signingKeys.every(key => process.env[key])) {
+    throw new Error('Set all four ELECTROMUX_RELEASE_* signing variables');
+  }
+  if (sharedUserId && !signing) throw new Error('Shared UID requires explicit release signing');
+  if (runtimeHome !== undefined && (typeof runtimeHome !== 'string' ||
+      !/^\/[A-Za-z0-9._/-]+$/.test(runtimeHome))) {
+    throw new Error('Set electromux.android.runtimeHome to an absolute Android directory path');
+  }
+  if (desktopScheme !== undefined && (typeof desktopScheme !== 'string' ||
+      !/^[a-z][a-z0-9-]*-desktop$/.test(desktopScheme) ||
+      /^(chrome|android)-/.test(desktopScheme))) {
+    throw new Error('Set electromux.android.desktopScheme to a supported -desktop scheme');
+  }
+  if (icon !== undefined && (typeof icon !== 'string' || path.isAbsolute(icon) ||
+      path.relative(app, path.resolve(app, icon)).split(path.sep)[0] === '..' ||
+      path.extname(icon) !== '.png')) {
+    throw new Error('Set electromux.android.icon to a staged relative PNG path');
+  }
+  const iconPath = icon === undefined ? undefined : path.resolve(app, icon);
+  if (typeof r8 !== 'boolean' || typeof compressNativeLibraries !== 'boolean' ||
+      !['first-install', 'apk'].includes(archiveOwnership)) {
+    throw new Error('Invalid Android r8, compressNativeLibraries, or archiveOwnership setting');
+  }
+  const staging = process.env.ELECTROMUX_STAGING_DIR;
+  if (staging) await mkdir(staging, { recursive: true });
+  const working = await mkdtemp(path.join(path.resolve(staging || tmpdir()), 'electromux-build-'));
+  if (staging) console.log(`Staging: ${working}`);
   try {
     const cache = process.env.ELECTROMUX_CACHE_DIR ??
       path.join(process.env.XDG_CACHE_HOME ?? path.join(homedir(), '.cache'), 'electromux');
@@ -128,12 +164,32 @@ async function main() {
     const project = path.join(working, 'project');
     const assets = path.join(working, 'assets');
     await cp(fileURLToPath(new URL('./template/', import.meta.url)), project, { recursive: true });
+    const manifestPath = path.join(project, 'src/main/AndroidManifest.xml');
+    const applicationPath = path.join(project, 'src/main/java/org/electromux/consumer/ShellApplication.java');
+    if (!devShell) {
+      const application = await readFile(applicationPath, 'utf8');
+      await writeFile(applicationPath, application
+        .replace('/* ELECTROMUX_HOME */ ""', JSON.stringify(runtimeHome ?? ''))
+        .replace('/* ELECTROMUX_SCHEME */ ""', JSON.stringify(desktopScheme ?? '')));
+    }
+    let xml = await readFile(manifestPath, 'utf8');
+    if (sharedUserId) xml = xml.replace('<manifest ', `<manifest android:sharedUserId="${sharedUserId}" `);
+    if (iconPath) {
+      const drawable = path.join(project, 'src/main/res/drawable-nodpi');
+      await mkdir(drawable, { recursive: true });
+      await cp(iconPath, path.join(drawable, 'electromux_launcher.png'));
+      xml = xml.replace('<application ', '<application android:icon="@drawable/electromux_launcher" ');
+    }
+    await writeFile(manifestPath, xml);
     await mkdir(assets);
     if (devShell) {
       await writeFile(path.join(project, 'src/main/java/org/electromux/consumer/ShellApplication.java'),
         'package org.electromux.consumer;\npublic final class ShellApplication extends org.electromux.host.HostApplication {}\n');
     } else {
       await createPackage(app, path.join(assets, 'app.asar'));
+      if (archiveOwnership === 'apk') {
+        await writeFile(path.join(assets, 'app.asar.sha256'), await checksum(path.join(assets, 'app.asar')));
+      }
     }
     const xmlLabel = JSON.stringify(label).replace(/[&<>']/g, character =>
       ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": "\\'" })[character]);
@@ -144,14 +200,17 @@ async function main() {
       `-PelectromuxRepo=${repository}`, `-PelectromuxVersion=${version}`,
       `-PelectronAppAssets=${assets}`, `-PappId=${applicationId}`,
       `-PappVersion=${manifest.version}`, `-PappVersionCode=${versionCode}`,
-    ], { stdio: 'inherit' });
+      `-PelectromuxR8=${r8}`, `-PelectromuxCompressNative=${compressNativeLibraries}`,
+    ], { stdio: 'inherit', env: signing ? {
+      ...process.env, ELECTROMUX_RELEASE_KEYSTORE: path.resolve(process.env.ELECTROMUX_RELEASE_KEYSTORE),
+    } : Object.fromEntries(Object.entries(process.env).filter(([key]) => !signingKeys.includes(key))) });
     if (result.error) throw result.error;
     if (result.status !== 0) throw new Error(`Gradle failed (${result.status ?? result.signal})`);
     await mkdir(path.dirname(output), { recursive: true });
     await cp(path.join(project, `build/outputs/apk/${devShell ? 'debug' : 'release'}/electromux-aar-consumer-${devShell ? 'debug' : 'release'}.apk`), output);
     console.log(output);
   } finally {
-    await rm(working, { recursive: true, force: true });
+    if (!staging) await rm(working, { recursive: true, force: true });
   }
 }
 

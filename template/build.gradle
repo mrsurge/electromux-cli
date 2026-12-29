@@ -15,7 +15,10 @@ android {
         versionName providers.gradleProperty('appVersion').get()
     }
     androidResources { noCompress += ['pak', 'dat', 'bin'] }
-    packaging { jniLibs { useLegacyPackaging = true; keepDebugSymbols += ['**/libelectromux.so'] } }
+    packaging { jniLibs {
+        useLegacyPackaging = providers.gradleProperty('electromuxCompressNative').getOrElse('true').toBoolean()
+        keepDebugSymbols += ['**/libelectromux.so']
+    } }
 }
 
 dependencies {
@@ -27,8 +30,18 @@ def appAssets = file(providers.gradleProperty('electronAppAssets').get())
 android.sourceSets.main.assets.srcDir(appAssets)
 
 android.buildTypes.release {
-    minifyEnabled true
-    shrinkResources true
+    minifyEnabled providers.gradleProperty('electromuxR8').getOrElse('true').toBoolean()
+    shrinkResources providers.gradleProperty('electromuxR8').getOrElse('true').toBoolean()
     proguardFiles android.getDefaultProguardFile('proguard-android-optimize.txt')
 }
-android.buildTypes.release.signingConfig = android.signingConfigs.debug
+def releaseStore = providers.environmentVariable('ELECTROMUX_RELEASE_KEYSTORE').orNull
+if (releaseStore) {
+    def releaseSigning = android.signingConfigs.create('electromuxRelease')
+    releaseSigning.storeFile = file(releaseStore)
+    releaseSigning.storePassword = providers.environmentVariable('ELECTROMUX_RELEASE_STORE_PASSWORD').get()
+    releaseSigning.keyAlias = providers.environmentVariable('ELECTROMUX_RELEASE_KEY_ALIAS').get()
+    releaseSigning.keyPassword = providers.environmentVariable('ELECTROMUX_RELEASE_KEY_PASSWORD').get()
+    android.buildTypes.release.signingConfig = releaseSigning
+} else {
+    android.buildTypes.release.signingConfig = android.signingConfigs.debug
+}

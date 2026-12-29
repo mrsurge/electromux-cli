@@ -31,6 +31,30 @@ npm ci
 node cli.mjs build ./staged-app ./dist/my-app.apk
 ```
 
+Set `electromux.android.icon` to a PNG path relative to the staged app.
+The optional `electromux.android.sharedUserId` sets Android's legacy shared
+UID and requires an explicit release signer. Set all of
+`ELECTROMUX_RELEASE_KEYSTORE`, `ELECTROMUX_RELEASE_KEY_ALIAS`,
+`ELECTROMUX_RELEASE_STORE_PASSWORD`, and `ELECTROMUX_RELEASE_KEY_PASSWORD`.
+Without these variables, ordinary builds retain debug signing. Dev shell
+builds are always debug-signed.
+
+For Electron apps that register a privileged shell scheme, set
+`electromux.android.desktopScheme` to the matching scheme. The Android host
+declares it before starting WebView. Set `electromux.android.runtimeHome`
+to an absolute Android directory path when the app needs a specific home.
+It is used only if HOME is unset and the directory is writable and owned by
+the app UID. A shared UID does not imply any home directory.
+
+Set `electromux.android.r8` and `compressNativeLibraries` to booleans
+(both default to true). Native compression uses Android's extract-on-install
+JNI packaging. Set `ELECTROMUX_STAGING_DIR` to retain each generated Gradle
+project and its staged assets in a unique directory.
+
+Set `electromux.android.archiveOwnership` to `"apk"` when APK updates
+should replace the active ASAR. The default `"first-install"` preserves
+existing staged apps. Dev shells do not seed an ASAR.
+
 The APK uses the local Android debug key for development. Increase versionCode
 for updates. The shell seeds app.asar on first launch and keeps existing data
 on updates. Use a fresh installation to check changes to the initial payload.
