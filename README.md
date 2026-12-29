@@ -24,7 +24,14 @@ Add this configuration to the staged application's package.json:
 ```
 
 Include your compiled main, preload, and renderer files and production
-dependencies in the staged directory. Build from this checkout with:
+dependencies in the staged directory. To use a published CLI version:
+
+```sh
+npx --package=electromux@<version> electromux build ./staged-app ./dist/my-app.apk
+```
+
+Replace `<version>` with a published version (without the angle brackets).
+To build from a checkout instead:
 
 ```sh
 npm ci
@@ -55,9 +62,11 @@ Set `electromux.android.archiveOwnership` to `"apk"` when APK updates
 should replace the active ASAR. The default `"first-install"` preserves
 existing staged apps. Dev shells do not seed an ASAR.
 
-The APK uses the local Android debug key for development. Increase versionCode
-for updates. The shell seeds app.asar on first launch and keeps existing data
-on updates. Use a fresh installation to check changes to the initial payload.
+For an in-place upgrade, keep the application ID and signing identity the
+same and increment `versionCode` for each published release. With
+`archiveOwnership: "apk"`, an updated bundled ASAR replaces the active
+archive at startup without clearing browser data. With the default
+`"first-install"` policy, use a fresh install to test a changed initial payload.
 
 ## Test on Android with the dev shell
 
